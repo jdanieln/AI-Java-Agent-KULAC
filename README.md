@@ -38,6 +38,36 @@ $$\text{Actual Hours Required} = \frac{\text{Task Hours}}{\text{Productivity Per
 
 ---
 
+## How It Works
+
+### 1. Startup & Dependency Wiring
+1. `Main.main` reads `GEMINI_API_KEY` and `GEMINI_MODEL` (default `gemini-2.5-flash`) using `EnvLoader`, checking OS environment variables first and falling back to `.env`.
+2. `PendingAssignmentsTool` loads existing tasks from `data/assignments.json`. If the file does not exist yet, it seeds three sample assignments (`ASG-1`, `ASG-2`, `ASG-3`) and saves them to disk.
+3. `AgentController` connects `PendingAssignmentsTool` and `GeminiClient`, and `MainWindow` starts on the Swing Event Dispatch Thread (EDT).
+
+### 2. Two Modes of Operation in the UI
+- **Left Panel — Direct Assignments & Calculator (Deterministic / Offline-Ready):**
+  - Every table action (**Add Assignment**, **Toggle Complete**, **Delete Selected**) updates `PendingAssignmentsTool` and immediately persists to `data/assignments.json`.
+  - **Recalculate Workload** applies `ProductivityCalculator.calculateFromPercent(estimatedHours, productivityPercentage)` to every incomplete assignment and updates the summary footer with total base hours vs. total actual hours required.
+  - **Single-Task Effort Calculator** validates inputs (`taskHours >= 0`, `productivityPercentage > 0`) and prints the step-by-step formula breakdown (`taskHours / (productivity% -> ratio) = actualHours`).
+- **Right Panel — Gemini AI Study Agent (Function Calling Loop):**
+  - Sending a prompt launches a background `SwingWorker` so the Swing UI never freezes.
+  - If `GEMINI_API_KEY` is missing or still set to `your_key_here`, `AgentController` immediately returns an **Offline Mode** notice without attempting network calls.
+  - When configured, `AgentController` enters a bounded loop (up to 5 iterations):
+    1. Sends the conversation history, system prompt, and tool declarations to Gemini via `GeminiClient`.
+    2. If Gemini replies with one or more `functionCall` parts, `AgentController` executes them locally through `PendingAssignmentsTool.executeTool(...)`, displays the executed tools under `[Tools Executed]`, and sends the `functionResponse` back to Gemini.
+    3. Once Gemini produces a final text reply, it is printed in the chat area, and the assignments table refreshes automatically if `add_assignment` or `complete_assignment` changed any task.
+
+### 3. Component Flow
+```text
+MainWindow (Swing UI)
+   ├── Direct UI actions ──────────────────────► AgentController ──► PendingAssignmentsTool ──► ProductivityCalculator
+   │                                                                          │
+   └── Chat prompt (SwingWorker) ──► AgentController ◄──(functionCall/Response)──► GeminiClient (v1beta REST)
+```
+
+---
+
 ## Gemini AI Agent Tools
 
 `PendingAssignmentsTool` exposes five structured functions to Gemini:
