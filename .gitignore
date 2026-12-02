@@ -32,3 +32,6 @@ bin/
 .env
 .env.*
 !.env.example
+
+### Runtime Data ###
+data/
